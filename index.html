@@ -125,10 +125,10 @@ addEventListener('resize', resize); resize();
 
 /* ---------- audio ---------- */
 let actx=null, an=null, fbuf, tbuf, prev, mediaSrc=null, micSrc=null;
-const A = {bass:0,mid:0,high:0,level:0,beat:false,beatAmt:0,note:-1,noteHue:0,clar:0,pk:[.1,.1,.1,.05],flux:[],lastBeat:0,beats:0};
+const A = {rms:0,rmsMax:0,bass:0,mid:0,high:0,level:0,beat:false,beatAmt:0,note:-1,noteHue:0,clar:0,pk:[.1,.1,.1,.05],flux:[],lastBeat:0,beats:0};
 function ensureAudio(){
-  if(!actx){actx=new (window.AudioContext||window.webkitAudioContext)();an=actx.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=.55;an.minDecibels=-90;an.maxDecibels=-20;fbuf=new Uint8Array(an.frequencyBinCount);tbuf=new Float32Array(an.fftSize);prev=new Uint8Array(an.frequencyBinCount)}
-  actx.resume?.();
+  if(!actx){actx=new (window.AudioContext||window.webkitAudioContext)();an=actx.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=.55;an.minDecibels=-90;an.maxDecibels=-20;fbuf=new Uint8Array(an.frequencyBinCount);tbuf=new Float32Array(an.fftSize);prev=new Uint8Array(an.frequencyBinCount);const mute=actx.createGain();mute.gain.value=0;an.connect(mute);mute.connect(actx.destination)}
+  if(actx.state!=='running')actx.resume().catch(()=>{});
 }
 function band(lo,hi){const bw=actx.sampleRate/an.fftSize;const a=Math.max(1,Math.floor(lo/bw)),b=Math.min(fbuf.length-1,Math.ceil(hi/bw));let s=0;for(let i=a;i<b;i++)s+=fbuf[i];return s/((b-a)*255)}
 function follow(cur,v,up=.6,down=.12){return cur+(v-cur)*(v>cur?up:down)}
@@ -149,7 +149,7 @@ function analyze(now){
   an.getByteFrequencyData(fbuf);an.getFloatTimeDomainData(tbuf);
   const raw=[band(30,160),band(160,2000),band(2000,9000)];
   let rms=0;for(let i=0;i<tbuf.length;i++)rms+=tbuf[i]*tbuf[i];rms=Math.sqrt(rms/tbuf.length);
-  raw.push(rms);
+  raw.push(rms);A.rms=rms;if(rms>A.rmsMax)A.rmsMax=rms;
   const out=raw.map((v,k)=>{A.pk[k]=Math.max(A.pk[k]*.997,v,k<3?.07:.02);return clamp(Math.pow(v/A.pk[k],1.5)*S.sens,0,1.6)});
   A.bass=follow(A.bass,out[0]);A.mid=follow(A.mid,out[1]);A.high=follow(A.high,out[2],.7,.2);A.level=follow(A.level,out[3]);
   let fl=0;const lim=Math.min(320,fbuf.length);for(let i=1;i<lim;i++){const d=fbuf[i]-prev[i];if(d>0)fl+=d}prev.set(fbuf);
@@ -311,7 +311,7 @@ function sIso(e){
     const L=pos(phase,sp)+k*sp;if(L>maxD)break;if(L<.7)continue;
     const fade=1-L/maxD,id=k-base,acc=pos(id,5)===0,g=id===glowId;
     ctx.globalAlpha=Math.min(1,fade*1.6)*(acc||g?1:.8);
-    ctx.strokeStyle=acc||g?e.acc:e.ink;ctx.lineWidth=(g?3:acc?2:1.1)*U;
+    ctx.strokeStyle=acc||g?e.acc:e.ink;ctx.lineWidth=(g?3:acc?2:1.1)*U*(1+A.level*.8);
     if(g)glow(ctx,e.acc,flash*1.4+.25);
     ctx.beginPath();iso(ctx,Ds,L);ctx.stroke();ctx.shadowBlur=0;
   }
@@ -402,7 +402,7 @@ function frame(t){
   if(A.beat)flash=Math.max(flash,.6+A.beatAmt*.6);
   flash*=Math.pow(.9,dt);
   const[cx,cy]=toScr(F.cx,F.cy),bodyH=Math.max(.2,F.y1-F.y0)*dh;
-  const e={t,dt,cx,cy,R:Math.max(bodyH*.5,Math.min(W,H)*.2),ink:'#f3f1ea',acc:hsl(pal[0][0],.92,.6)};
+  const e={t,dt,cx,cy,R:Math.max(bodyH*.5,Math.min(W,H)*.2)*(1+A.level*.12+flash*.06),ink:'#f3f1ea',acc:hsl(pal[0][0],.92,.6)};
   ctx.setTransform(1,0,0,1,0,0);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.shadowBlur=0;
   ctx.clearRect(0,0,W,H);ctx.lineCap='round';ctx.lineJoin='round';
   SCENES[S.scene].fn(e);
@@ -418,6 +418,8 @@ function hud(){
   if(segKind==='bg'&&!bgRef)f='Sal del cuadro y toca “Capturar fondo”';
   else if(!F.has)f='Buscando silueta…';
   else f=`Altura ${Math.round((F.y1-F.y0)*100)}% · apertura ${F.span.toFixed(2)} · movimiento ${Math.round(F.motion*100)}`;
+  if(actx&&actx.state!=='running')f='Audio en pausa: toca la pantalla';
+  else if(S.src==='live'&&micCheck&&performance.now()-micCheck>3000&&A.rmsMax<2e-4)f='No llega sonido del micrófono';
   $('feat').textContent=f;
   if(hud.n!==A.note){hud.n=A.note;swatches()}
 }
@@ -452,14 +454,27 @@ async function startCamera(){
 }
 function go(){$('start').style.display='none';S.running=true;video.style.opacity=S.bgOp;navigator.wakeLock?.request('screen').catch(()=>{})}
 
+let micStream=null,micTry=0,micCheck=0;
+async function startMic(plain){
+  micStream?.getTracks().forEach(t=>t.stop());micSrc?.disconnect();
+  micStream=await navigator.mediaDevices.getUserMedia({audio:plain?true:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  micSrc=actx.createMediaStreamSource(micStream);micSrc.connect(an);A.rmsMax=0;micCheck=performance.now();
+}
+// if the mic gives pure silence, reopen it with the phone's default processing
+setInterval(async()=>{
+  if(S.src!=='live'||!actx||!micCheck)return;
+  if(actx.state!=='running'){actx.resume().catch(()=>{});return}
+  if(performance.now()-micCheck>3000&&A.rmsMax<2e-4&&micTry<2){micTry++;try{await startMic(micTry===1)}catch(e){console.warn(e)}}
+},1000);
+document.addEventListener('pointerdown',()=>{if(actx&&actx.state!=='running')actx.resume().catch(()=>{})},true);
 $('live').onclick=async()=>{
   ensureAudio();
   if(!navigator.mediaDevices?.getUserMedia){msg('Este navegador o esta vista no da acceso a la cámara. Usa “Grabar o elegir un video”.');return}
   try{
     msg('Pidiendo permiso de cámara y micrófono…');
-    const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-    micSrc=actx.createMediaStreamSource(mic);micSrc.connect(an);
+    await startMic(false);
     await startCamera();
+    actx.resume().catch(()=>{});
   }catch(e){console.warn(e);msg('No hubo acceso a la cámara o al micrófono aquí (la vista de Claude los bloquea). Usa “Grabar o elegir un video”: graba un clip cantando y las visuales salen de él.');return}
   S.src='live';await prepSeg();go();
 };
