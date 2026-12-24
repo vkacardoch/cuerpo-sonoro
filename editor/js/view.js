@@ -24,18 +24,27 @@ export const zoomBy = (k) => zoomAt(V.w / 2, V.h / 2, k);
 function keep() { // que el lienzo nunca se pierda de vista
   const m = 60; V.tx = clamp(V.tx, m - S.w * V.s, V.w - m); V.ty = clamp(V.ty, m - S.h * V.s, V.h - m);
 }
-export function redraw() { if (!raf) raf = requestAnimationFrame(draw); }
+let full = true;
+/** light: la imagen no ha cambiado (o la herramienta dirá qué recuadro), basta con las guías. */
+export function redraw(light) { if (light !== true) full = true; if (!raf) raf = requestAnimationFrame(draw); }
 
 let checker = null;
 function draw() {
   raf = 0; if (!S.w) return;
-  V.tool?.frame?.();
+  const part = V.tool?.frame?.(), all = full || part === 'all'; full = false;
   const g = cx(main), d = V.dpr;
-  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, main.width, main.height);
+  if (all || part) {
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  if (!all) {
+    const k = V.s * d, x = Math.floor(part.x * k + V.tx * d) - 2, y = Math.floor(part.y * k + V.ty * d) - 2;
+    g.beginPath(); g.rect(x, y, Math.ceil(part.w * k) + 5, Math.ceil(part.h * k) + 5); g.clip();
+  }
+  g.clearRect(0, 0, main.width, main.height);
   composite(g, V.s * d, V.tx * d, V.ty * d, { over: V.over, clip: !V.noClip });
   if (!checker) { const c = canvas(16, 16), k = cx(c); k.fillStyle = '#fff'; k.fillRect(0, 0, 16, 16); k.fillStyle = '#d5d5d3'; k.fillRect(0, 0, 8, 8); k.fillRect(8, 8, 8, 8); checker = c; }
   g.save(); g.globalCompositeOperation = 'destination-over'; g.beginPath(); g.rect(V.tx * d, V.ty * d, S.w * V.s * d, S.h * V.s * d); g.clip();
-  const p = g.createPattern(checker, 'repeat'); g.setTransform(d, 0, 0, d, V.tx * d, V.ty * d); g.fillStyle = p; g.fillRect(0, 0, S.w * V.s, S.h * V.s); g.restore();
+  const p = g.createPattern(checker, 'repeat'); g.setTransform(d, 0, 0, d, V.tx * d, V.ty * d); g.fillStyle = p; g.fillRect(0, 0, S.w * V.s, S.h * V.s); g.restore(); g.restore();
+  }
   const o = cx(top); o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, top.width, top.height); o.setTransform(d, 0, 0, d, 0, 0);
   if (!V.bare) V.tool?.overlay?.(o);
   if (V.flash) ring(o, V.w / 2, V.h / 2, V.flash);
@@ -52,7 +61,7 @@ export function sample(x, y) {
   return a ? '#' + [r, gg, b].map((v) => v.toString(16).padStart(2, '0')).join('') : null;
 }
 
-function pt(e) { const r = stage.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, [dx, dy] = toDoc(x, y); return { x, y, dx, dy, touch: e.pointerType === 'touch', shift: e.shiftKey, alt: e.altKey }; }
+function pt(e, r = stage.getBoundingClientRect()) { const x = e.clientX - r.left, y = e.clientY - r.top, [dx, dy] = toDoc(x, y); return { x, y, dx, dy, touch: e.pointerType === 'touch', shift: e.shiftKey, alt: e.altKey }; }
 
 export function initView(el, m, t) {
   stage = el; main = m; top = t;
@@ -82,12 +91,12 @@ export function initView(el, m, t) {
     redraw();
   });
   top.addEventListener('pointermove', (e) => {
-    const p = pt(e); cursor = p;
+    const r = stage.getBoundingClientRect(), p = pt(e, r); cursor = p;
     const old = pts.get(e.pointerId);
-    if (!old) { V.tool?.hover?.(p); if (V.tool?.brush?.() || V.tool?.hover) redraw(); return; }
+    if (!old) { V.tool?.hover?.(p); if (V.tool?.brush?.() || V.tool?.hover) redraw(true); return; }
     pts.set(e.pointerId, p);
     if (mode === 'pan') { V.tx += p.x - old.x; V.ty += p.y - old.y; V.fitted = false; keep(); }
-    else if (mode === 'tool') { const ev = e.getCoalescedEvents?.() || []; V.tool?.move?.(p, ev.length > 1 ? ev.map(pt) : [p]); }
+    else if (mode === 'tool') { const ev = e.getCoalescedEvents?.() || []; V.tool?.move?.(p, ev.length > 1 ? ev.map((q) => pt(q, r)) : [p]); if (V.tool?.lite) { redraw(true); return; } }
     else if (pinch && pts.size >= 2) {
       const [a, b] = [...pts.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.hypot(a.x - b.x, a.y - b.y), an = Math.atan2(b.y - a.y, b.x - a.x);
       if (mode === 'pinch') { let r = an - pinch.a; r = Math.atan2(Math.sin(r), Math.cos(r)); V.tool.pinch(d / (pinch.d || 1), r, (mx - pinch.mx) / V.s, (my - pinch.my) / V.s); }
@@ -106,7 +115,7 @@ export function initView(el, m, t) {
     redraw();
   };
   top.addEventListener('pointerup', end); top.addEventListener('pointercancel', end);
-  top.addEventListener('pointerleave', () => { if (!pts.size) { cursor = null; redraw(); } });
+  top.addEventListener('pointerleave', () => { if (!pts.size) { cursor = null; redraw(true); } });
   top.addEventListener('dblclick', () => V.tool?.dbl?.());
   stage.addEventListener('wheel', (e) => {
     if (!S.w) return; e.preventDefault(); const p = pt(e);

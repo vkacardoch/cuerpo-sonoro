@@ -21,13 +21,16 @@ export class Stroke {
     const W = this.target.width, H = this.target.height, p = this.size / 2 + 2;
     const a = Math.max(0, Math.floor((x0 - p) / T)), b = Math.min(Math.ceil(W / T) - 1, Math.floor((x1 + p) / T));
     const c = Math.max(0, Math.floor((y0 - p) / T)), d = Math.min(Math.ceil(H / T) - 1, Math.floor((y1 + p) / T));
+    const l = Math.floor(x0 - p), u = Math.floor(y0 - p), r = Math.ceil(x1 + p), v = Math.ceil(y1 + p);
     for (let j = c; j <= d; j++) for (let i = a; i <= b; i++) {
       const k = j * 4096 + i; let t = this.tiles.get(k);
       if (!t) {
         const x = i * T, y = j * T, w = Math.min(T, W - x), h = Math.min(T, H - y);
-        t = { x, y, w, h, before: canvas(w, h), buf: canvas(w, h), dirty: true };
+        t = { x, y, w, h, before: canvas(w, h), buf: canvas(w, h), dirty: false };
         cx(t.before).drawImage(this.target, -x, -y); this.tiles.set(k, t);
       }
+      const q = [Math.max(l, t.x), Math.max(u, t.y), Math.min(r, t.x + t.w), Math.min(v, t.y + t.h)]; if (q[2] <= q[0] || q[3] <= q[1]) continue;
+      const o = t.box; t.box = t.dirty ? [Math.min(o[0], q[0]), Math.min(o[1], q[1]), Math.max(o[2], q[2]), Math.max(o[3], q[3])] : q;
       t.dirty = true; const g = cx(t.buf); g.save(); g.translate(-t.x, -t.y); f(g); g.restore();
     }
   }
@@ -60,16 +63,18 @@ export class Stroke {
   flush() {
     let r = null; const g = cx(this.target);
     for (const t of this.tiles.values()) if (t.dirty) {
-      t.dirty = false; let ink = t.buf;
+      // Solo se recompone el recuadro que ha cambiado desde la última vez, no la baldosa entera.
+      t.dirty = false; const [X, Y, X1, Y1] = t.box, w = X1 - X, h = Y1 - Y, bx = X - t.x, by = Y - t.y; let ink = t.buf, ix = bx, iy = by;
       if (this.from) {
-        ink = canvas(t.w, t.h); const k = cx(ink); k.drawImage(t.buf, 0, 0); k.globalCompositeOperation = 'source-in';
-        k.drawImage(this.from, -t.x - this.dx, -t.y - this.dy);
+        ink = canvas(w, h); ix = iy = 0; const k = cx(ink); k.drawImage(t.buf, -bx, -by); k.globalCompositeOperation = 'source-in';
+        k.drawImage(this.from, -X - this.dx, -Y - this.dy);
       }
-      g.save(); clean(g); g.clearRect(t.x, t.y, t.w, t.h); g.drawImage(t.before, t.x, t.y);
-      g.globalAlpha = this.alpha; g.globalCompositeOperation = this.op === 'erase' || this.op === 'replace' ? 'destination-out' : 'source-over'; g.drawImage(this.op === 'replace' ? t.buf : ink, t.x, t.y);
-      if (this.op === 'replace') { g.globalCompositeOperation = 'lighter'; g.drawImage(ink, t.x, t.y); } g.restore();
-      const x0 = Math.min(r ? r.x : Infinity, t.x), y0 = Math.min(r ? r.y : Infinity, t.y);
-      r = { x: x0, y: y0, w: Math.max(r ? r.x + r.w : 0, t.x + t.w) - x0, h: Math.max(r ? r.y + r.h : 0, t.y + t.h) - y0 };
+      g.save(); clean(g); g.clearRect(X, Y, w, h); g.drawImage(t.before, bx, by, w, h, X, Y, w, h);
+      g.globalAlpha = this.alpha; g.globalCompositeOperation = this.op === 'erase' || this.op === 'replace' ? 'destination-out' : 'source-over';
+      if (this.op === 'replace') { g.drawImage(t.buf, bx, by, w, h, X, Y, w, h); g.globalCompositeOperation = 'lighter'; }
+      g.drawImage(ink, ix, iy, w, h, X, Y, w, h); g.restore();
+      const x0 = Math.min(r ? r.x : Infinity, X), y0 = Math.min(r ? r.y : Infinity, Y);
+      r = { x: x0, y: y0, w: Math.max(r ? r.x + r.w : 0, X1) - x0, h: Math.max(r ? r.y + r.h : 0, Y1) - y0 };
     }
     return r;
   }

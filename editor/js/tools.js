@@ -160,28 +160,33 @@ const HINT = {
   object: 'Toca lo que quieras seleccionar. Puedes tocar varias cosas.', lasso: 'Rodea la zona con el dedo o el ratón.', rect: 'Arrastra para marcar un rectángulo.', ellipse: 'Arrastra para marcar una elipse.',
   wand: 'Toca un color para seleccionar esa zona.', brush: 'Pinta encima de la zona.',
 };
+/** Recuadro de la capa, en coordenadas del documento, para repintar solo esa parte. */
+const area = (l, r, k = 1) => (l.shadow || l.glow || l.line ? 'all' : boundsOf([[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => apply(matrix(l), x * k, y * k))));
 function selectionTool(cfg, items, actions) {
-  let d = null, stroke = null;
+  let d = null, stroke = null, pend = false;
     return {
-    brush: () => (cfg.mode === 'brush' ? cfg.size : 0),
+    lite: true, brush: () => (cfg.mode === 'brush' ? cfg.size : 0),
     enter() { if (cfg.mode === 'object') preload('object'); },
     leave() { cfg.look = false; V.over = null; sel.dropPreview(); },
-    frame() { const l = active(); V.over = cfg.look && l?.visible ? sel.preview(l) : null; },
+    frame() {
+      const l = active(); let r = null; if (stroke && pend) { pend = false; r = stroke.flush(); if (r) sel.mark(stroke.sel, r); }
+      V.over = cfg.look && l?.visible ? sel.preview(l) : null; return r && cfg.look && l ? area(l, r, 1 / stroke.k) : null;
+    },
     async person() { const l = active(); if (!usable(l)) return; await busy('Buscando personas…', async () => { if (!await sel.person(l, cfg.sub, cfg.feather)) toast('No se encontró ninguna persona en esta capa.'); }); },
     down(p) {
       const l = ready(p); if (!l) return; const q = local(l, p);
       if (cfg.mode === 'brush') {
         const s = sel.current(l) || sel.draft(l); S.sel = s; const k = s.c.width / l.src.width;
-        stroke = new Stroke({ target: s.c, op: cfg.sub ? 'erase' : 'paint', size: cfg.size / pxScale(l) * k, hard: 1 - cfg.feather / 30 }); stroke.k = k; stroke.add(q[0] * k, q[1] * k); stroke.flush(); bump(s.c); return;
+        stroke = new Stroke({ target: s.c, op: cfg.sub ? 'erase' : 'paint', size: cfg.size / pxScale(l) * k, hard: 1 - cfg.feather / 30 }); stroke.k = k; stroke.sel = s; stroke.add(q[0] * k, q[1] * k); pend = true; return;
       }
       d = { l, a: q, pts: [q], p };
     },
     move(p, all) {
-      if (stroke) { const l = active(), k = stroke.k; for (const e of all) { const q = local(l, e); stroke.add(q[0] * k, q[1] * k); } stroke.flush(); bump(stroke.target); return; }
+      if (stroke) { const l = active(), k = stroke.k; for (const e of all) { const q = local(l, e); stroke.add(q[0] * k, q[1] * k); } pend = true; return; }
       if (!d) return; d.now = p; for (const e of all) { const q = local(d.l, e), z = d.pts[d.pts.length - 1]; if (Math.hypot(q[0] - z[0], q[1] - z[1]) * pxScale(d.l) > 1.5) d.pts.push(q); }
     },
     async up(p) {
-      if (stroke) { stroke.finish(); bump(stroke.target); const s = stroke; stroke = null; commit('Selección', s.patches()); return; }
+      if (stroke) { const r = stroke.finish(); if (r) sel.mark(stroke.sel, r); const s = stroke; stroke = null; commit('Selección', s.patches()); return; }
       if (!d) return; const { l, a, pts, p: p0 } = d; d = null; const b = local(l, p), moved = Math.hypot(p.x - p0.x, p.y - p0.y);
       const inside = b[0] >= 0 && b[1] >= 0 && b[0] < l.src.width && b[1] < l.src.height;
       if (moved < 6 && sel.current(l) && !inside && !hit(p.dx, p.dy)) { sel.clear(); toast('Selección soltada.', ['Deshacer', app.undo]); return; }
@@ -268,10 +273,10 @@ const er = { size: 60, hard: .7, alpha: 1, mode: 'erase', soft: 20 }, br = { siz
 const strokeTool = (cfg, begin, label, panel, extra = {}) => {
   let st = null, l = null;
   return {
-    brush: () => cfg.size,
-    down(p) { l = active(); const r = begin(p, l); if (!r) return; l = r.l; const q = local(l, p); st = new Stroke({ size: Math.max(.5, cfg.size / pxScale(l)), hard: cfg.hard, alpha: cfg.alpha, ...r.stroke(q) }); st.add(...q); touch(l, st.target, st.flush() || { x: 0, y: 0, w: 0, h: 0 }); },
+    lite: true, brush: () => cfg.size,
+    down(p) { l = active(); const r = begin(p, l); if (!r) return; l = r.l; const q = local(l, p); st = new Stroke({ size: Math.max(.5, cfg.size / pxScale(l)), hard: cfg.hard, alpha: cfg.alpha, ...r.stroke(q) }); st.add(...q); this.pend = true; },
     move(p, all) { if (!st) return; for (const e of all) st.add(...local(l, e)); this.pend = true; },
-    frame() { if (st && this.pend) { this.pend = false; const r = st.flush(); if (r) touch(l, st.target, r); } },
+    frame() { if (st && this.pend) { this.pend = false; const r = st.flush(); if (r) { touch(l, st.target, r); return area(l, r); } } return null; },
     up() { if (!st) return; const r = st.finish(); if (r) touch(l, st.target, r); const s = st; st = null; commit(label(), s.patches()); },
     cancel() { if (st) { st.cancel(); bump(st.target); st = null; revert(); } },
     panel, overlay(o) { const a = active(); if (a) { o.setLineDash([5, 5]); line(o, corners(a, { x: 0, y: 0, w: a.src.width, h: a.src.height }).map((p) => toView(...p)), true, 1); o.setLineDash([]); } extra.overlay?.(o); }, ...extra.props,

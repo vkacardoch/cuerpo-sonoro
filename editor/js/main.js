@@ -6,6 +6,7 @@ import { canvas, cx, el, fitScale, toBlob, bytes, MAX_SIDE, IMPORT_AREA, MOBILE 
 import { icon } from './icons.js';
 import { maxTexture } from './gl.js';
 import { clear as dropSel } from './selection.js';
+import { ver } from './versions.js';
 import * as store from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -33,9 +34,12 @@ function renderPanel() {
 }
 
 // ── Lista de capas ───────────────────────────────────────────────────────────
+const minis = new WeakMap();
+/** Miniatura; solo se rehace si cambian los píxeles de la capa. */
 function thumb(l) {
+  const im0 = image(l), key = ver(im0) + '/' + ver(l.src) + '/' + (l.mask ? ver(l.mask) : ''), old = minis.get(im0); if (old?.key === key && old.id === l.id) return old.c;
   const c = canvas(88, 88), g = cx(c), b = bounds(l), im = image(l), q = im.width / l.src.width, k = Math.min(80 / b.w, 80 / b.h), w = b.w * k, h = b.h * k; g.imageSmoothingQuality = 'high';
-  g.drawImage(im, b.x * q, b.y * q, b.w * q, b.h * q, (88 - w) / 2, (88 - h) / 2, w, h); return c;
+  g.drawImage(im, b.x * q, b.y * q, b.w * q, b.h * q, (88 - w) / 2, (88 - h) / 2, w, h); minis.set(im0, { key, id: l.id, c }); return c;
 }
 function renderLayers() {
   const ul = $('#layer-list'), l = active(), f = document.activeElement?.closest?.('li')?.dataset.id, cls = document.activeElement?.className;
