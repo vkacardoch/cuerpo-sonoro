@@ -5,6 +5,7 @@ import { btn, chips, slider, toast, busy, isBusy, dialog, group, note, setPicker
 import { canvas, cx, el, fitScale, toBlob, bytes, MAX_SIDE, IMPORT_AREA, MOBILE } from './util.js';
 import { icon } from './icons.js';
 import { maxTexture } from './gl.js';
+import { clear as dropSel } from './selection.js';
 import * as store from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -15,7 +16,7 @@ let tool = null, want = false;
 function setTool(id) {
   if (id === tool) { document.body.classList.toggle('folded'); return; }
   document.body.classList.remove('folded', 'layers-open');
-  V.tool?.leave?.(); tool = id; V.tool = TOOLS[id]; V.tool.enter?.();
+  V.tool?.leave?.(); if (S.layers.length === 1 && !active()) { S.active = S.layers[0].id; renderLayers(); } tool = id; V.tool = TOOLS[id]; V.tool.enter?.();
   for (const b of $('#tools').children) { const on = b.dataset.tool === id; b.setAttribute('aria-pressed', on); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); }
   $('#panel').scrollTop = 0; panel(); redraw();
 }
@@ -122,8 +123,8 @@ function menu() {
 const saveProject = () => busy('Guardando proyecto…', async () => { save(await store.toFile(), safe() + '.montaje'); toast('Proyecto guardado. Ábrelo aquí para seguir editando sus capas.'); });
 function help() {
   const rows = (t, r) => [el('h3', {}, t), el('dl', {}, r.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]))];
-  dialog('Gestos y atajos', [...rows('En pantalla táctil', [['Dos dedos fuera de la capa', 'Mover y acercar la vista'], ['Dos dedos sobre la capa elegida', 'Escalarla y girarla'], ['Tocar la herramienta activa', 'Plegar o mostrar su panel'], ['Tocar el valor de un control', 'Volver al valor inicial']]),
-    ...rows('Con teclado y ratón', [['Rueda', 'Acercar o alejar'], ['Espacio + arrastrar', 'Mover la vista'], ['Ctrl Z · Ctrl Mayús Z', 'Deshacer · rehacer'], ['Ctrl V', 'Pegar una imagen'], ['Ctrl J', 'Duplicar la capa'], ['Supr', 'Eliminar la capa'], ['Flechas', 'Mover la capa (Mayús: ×10)'], ['Mayús · Alt al escalar', 'Estirar · desde el centro'], ['[ · ]', 'Tamaño del pincel'], ['0', 'Ver el lienzo completo'], ...Object.values(TOOLS).map((t) => [t.key.toUpperCase(), t.label])])]);
+  dialog('Gestos y atajos', [...rows('En pantalla táctil', [['Dos dedos en cualquier otra parte', 'Mover y acercar la vista'], ['Dos dedos sobre la capa elegida', 'Escalarla y girarla'], ['Tocar la herramienta activa', 'Plegar o mostrar su panel'], ['Tocar una zona vacía o el fondo', 'Soltar la capa elegida'], ['Doble toque en el valor de un control', 'Volver al valor inicial']]),
+    ...rows('Con teclado y ratón', [['Rueda', 'Acercar o alejar'], ['Espacio + arrastrar', 'Mover la vista'], ['Ctrl Z · Ctrl Mayús Z', 'Deshacer · rehacer'], ['Ctrl V', 'Pegar una imagen'], ['Ctrl J', 'Duplicar la capa'], ['Supr', 'Eliminar la capa'], ['Esc', 'Soltar la selección o la capa'], ['Flechas', 'Mover la capa (Mayús: ×10)'], ['Mayús · Alt al escalar', 'Estirar · desde el centro'], ['[ · ]', 'Tamaño del pincel'], ['0', 'Ver el lienzo completo'], ...Object.values(TOOLS).map((t) => [t.key.toUpperCase(), t.label])])]);
 }
 
 // ── Descargar ────────────────────────────────────────────────────────────────
@@ -179,6 +180,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !t.matches?.('button,input')) { e.preventDefault(); holdSpace(true); return; }
   if (e.key.startsWith('Arrow') && l && !l.locked && !t.matches?.('input')) { e.preventDefault(); const n = e.shiftKey ? 10 : 1; l.x += (k === 'arrowright') * n - (k === 'arrowleft') * n; l.y += (k === 'arrowdown') * n - (k === 'arrowup') * n; redraw(); clearTimeout(nudge); nudge = setTimeout(() => commit('Mover'), 400); return; }
   if ((k === 'delete' || k === 'backspace') && l) { e.preventDefault(); if (l.locked) toast('La capa está bloqueada. Desbloquéala para eliminarla.'); else remove(l); return; }
+  if (k === 'escape') { if (S.sel) dropSel(); else if (l) { S.active = null; changed('active'); } return; }
   if (k === '0') { fit(); return; } if (k === '+' || k === '=') { zoomBy(1.25); return; } if (k === '-') { zoomBy(.8); return; }
   const b = brushSize(tool); if (b && (k === '[' || k === ']')) { b.size = Math.min(240, Math.max(1, b.size * (k === ']' ? 1.15 : .87))); panel(); redraw(); return; }
   for (const [id, x] of Object.entries(TOOLS)) if (x.key === k && id !== tool) { setTool(id); return; }

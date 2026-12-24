@@ -15,6 +15,7 @@
 @media (prefers-color-scheme: dark) {
   :root { --paper: #232322; --raise: #2e2e2c; --stage: #171716; --ink: #efefeb; --soft: #a9a9a3; --line: #3d3d3a; --fill: #343432; --acc: #ff6352; --on: #1f0502; --tint: #ff635222; }
 }
+:root { --thumb: radial-gradient(circle, var(--raise) 7.5px, var(--ink) 8.5px 9.5px, transparent 10.5px); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overscroll-behavior: none; }
@@ -60,11 +61,12 @@ body.drop #stage::after { content: 'Suelta las fotos aquí'; position: absolute;
 
 .slider { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 2px; } .lab { color: var(--ink); }
 .slider output { font-variant-numeric: tabular-nums; color: var(--soft); padding: 2px 6px; margin-right: -6px; border-radius: 5px; } .slider output.can { cursor: pointer; } .slider output.can:hover { background: var(--fill); }
-.slider input { grid-column: 1 / -1; appearance: none; -webkit-appearance: none; width: 100%; height: 28px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; --p: 0%; }
-.slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--p), var(--line) 0); }
-.slider input::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--p), var(--line) 0); }
-.slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: var(--raise); border: 2px solid var(--ink); }
-.slider input::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--raise); border: 2px solid var(--ink); }
+.slider input { grid-column: 1 / -1; appearance: none; -webkit-appearance: none; width: 100%; height: 36px; margin: -4px 0; background: none; cursor: pointer; touch-action: pan-y; --p: 0; --x: calc(18px + (100% - 36px) * var(--p)); pointer-events: none; }
+/* Solo la bolita responde: tocar la barra al desplazar la lista no cambia nada. */
+.slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--x), var(--line) 0); }
+.slider input::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) var(--x), var(--line) 0); }
+.slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 36px; height: 36px; margin-top: -16px; border-radius: 50%; border: 0; background: var(--thumb); pointer-events: auto; cursor: grab; }
+.slider input::-moz-range-thumb { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--thumb); pointer-events: auto; cursor: grab; }
 .toggle { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; } .toggle input { width: 20px; height: 20px; margin: 0; accent-color: var(--acc); flex: none; }
 .color { display: grid; gap: 7px; } .sw { display: flex; flex-wrap: wrap; gap: 7px; }
 .dot { position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); overflow: hidden; display: inline-grid; place-items: center; background: var(--raise); flex: none; }
@@ -105,7 +107,7 @@ textarea, input[type=number], li input { width: 100%; padding: 9px 11px; border:
   #bar { padding-top: env(safe-area-inset-top); } #brand, #add span:not(.ic) { display: none; } #add, #layers-btn { padding: 0 10px; } #layers-btn { display: inline-flex; }
   #tools { flex-direction: row; padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); } #tools button { min-width: 68px; min-height: 52px; }
   #side { border: 0; border-top: 1px solid var(--line); min-width: 0; } #opts { flex: none; } #opts h2 { display: none; } #panel { max-height: min(212px, 32dvh); padding: 10px 12px; gap: 10px; } body.folded #opts { display: none; }
-  #panel .chips, #panel .row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 1px 12px; flex: none; } #panel .row > * { flex: none; } #panel .row .chips { margin: 0; padding: 0; overflow: visible; }
+  #panel .chips, #panel .row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 1px 12px; flex: none; } #panel .row > *, #panel .chips > * { flex: none; } #panel .row .chips { margin: 0; padding: 0; overflow: visible; }
   #panel .slider { grid-template-columns: 108px 1fr 52px; gap: 8px; } #panel .slider input { grid-column: 2; grid-row: 1; } #panel .slider output { grid-column: 3; text-align: right; } #panel .color { grid-template-columns: 108px 1fr; align-items: center; } #panel .sw { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; }
   #layers { display: none; position: fixed; z-index: 4; inset: auto 0 0; height: min(64dvh, 520px); min-height: 0; background: var(--paper); border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 30px #0004; padding-bottom: env(safe-area-inset-bottom); } body.layers-open #layers { display: flex; } #layers-close { display: inline-flex; }
   #zoom #zin, #zoom #zout { display: none; }

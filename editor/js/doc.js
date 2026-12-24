@@ -16,12 +16,12 @@ export const active = () => layer(S.active) || null;
 export const index = (l) => S.layers.indexOf(l);
 
 export function makeLayer(o) {
-  return { id: uid(), name: 'Capa', kind: 'image', src: null, mask: null, x: S.w / 2, y: S.h / 2, sx: 1, sy: 1, rot: 0, opacity: 1, blend: 'source-over', visible: true, locked: false, clip: false, adj: null, shadow: null, data: null, ...o };
+  return { id: uid(), name: 'Capa', kind: 'image', src: null, mask: null, x: S.w / 2, y: S.h / 2, sx: 1, sy: 1, rot: 0, opacity: 1, blend: 'source-over', visible: true, locked: false, clip: false, adj: null, shadow: null, glow: null, line: null, data: null, ...o };
 }
 export function insert(l, at = active() ? index(active()) + 1 : S.layers.length) { S.layers.splice(at, 0, l); S.active = l.id; S.sel = null; return l; }
 
 // ── Historial ────────────────────────────────────────────────────────────────
-const snapLayer = (l) => ({ ...l, adj: l.adj && { ...l.adj }, shadow: l.shadow && { ...l.shadow }, data: l.data && { ...l.data } });
+const snapLayer = (l) => ({ ...l, adj: l.adj && { ...l.adj }, shadow: l.shadow && { ...l.shadow }, glow: l.glow && { ...l.glow }, line: l.line && { ...l.line }, data: l.data && { ...l.data } });
 const snap = () => ({ w: S.w, h: S.h, bg: S.bg, active: S.active, sel: S.sel, layers: S.layers.map(snapLayer) });
 let last = null, past = [], future = [], hold = 0;
 const BUDGET = MOBILE ? 3.2e8 : 1.4e9;
@@ -65,7 +65,7 @@ const LIVE_SIDE = 1400;
 const adjKey = (a) => (a ? JSON.stringify(a) : '');
 
 function adjusted(l) {
-  if (!l.adj || !Object.values(l.adj).some((v) => v)) { const o = cache.get(l.id); if (o) o.a = null; return l.src; }
+  if (!l.adj || !Object.entries(l.adj).some(([k, v]) => v && k !== 'grain' && k !== 'ncol')) { const o = cache.get(l.id); if (o) o.a = null; return l.src; }
   const e = cache.get(l.id) || {}, small = live.has(l.id), key = adjKey(l.adj) + (small ? 's' : '');
   if (e.a && e.as === l.src && e.av === ver(l.src) && e.ak === key) return e.a;
   const k = small ? Math.min(1, LIVE_SIDE / Math.max(l.src.width, l.src.height)) : 1;
@@ -130,6 +130,21 @@ function setShadow(g, l, k) {
   const n = parseInt(s.color.slice(1), 16); g.shadowColor = `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${s.a})`;
   g.shadowBlur = s.blur * k; g.shadowOffsetX = s.x * k; g.shadowOffsetY = s.y * k;
 }
+/** Capa con su contorno y su brillo exterior, ya compuesta. */
+function around(M, l, ov, k, W, H) {
+  const t = temp(1, W, H), g = cx(t); g.save();
+  if (l.glow) { // la capa se pinta fuera del lienzo y solo entra su sombra de color
+    const far = 4 * (W + H + (l.src.width * Math.abs(l.sx) + l.src.height * Math.abs(l.sy)) * k), { color, size, a } = l.glow;
+    g.shadowColor = color; g.shadowBlur = size * k; g.shadowOffsetX = far;
+    for (let p = a * 3; p > .01; p--) { g.globalAlpha = Math.min(1, p); paint(g, [k, 0, 0, k, M[4] - far, M[5]], l, ov); }
+    g.shadowColor = 'transparent'; g.globalAlpha = 1;
+  }
+  if (l.line) {
+    const s = temp(2, W, H), q = cx(s), r = l.line.size * k, n = Math.min(64, Math.max(12, Math.ceil(r * 2.5))); q.save(); paint(q, M, l, ov); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-in'; q.fillStyle = l.line.color; q.fillRect(0, 0, W, H); q.restore();
+    g.setTransform(1, 0, 0, 1, 0, 0); for (const z of r > 6 ? [1, .5] : [1]) for (let i = 0; i < n; i++) g.drawImage(s, Math.cos(i / n * 2 * Math.PI) * r * z, Math.sin(i / n * 2 * Math.PI) * r * z);
+  }
+  paint(g, M, l, ov); g.restore(); return t;
+}
 /** Dibuja el documento. k = píxeles de salida por píxel de documento. `over` sustituye la imagen de una capa (vista previa). */
 export function composite(g, k, tx, ty, { over = null, clip = true, layers = S.layers, bg = S.bg } = {}) {
   const M = [k, 0, 0, k, tx, ty], W = g.canvas.width, H = g.canvas.height;
@@ -147,7 +162,7 @@ export function composite(g, k, tx, ty, { over = null, clip = true, layers = S.l
       const t = temp(0, W, H), tg = cx(t); tg.save(); paint(tg, M, l, ov);
       tg.globalCompositeOperation = 'destination-in'; paint(tg, M, base, over && over.id === base.id ? over : null); tg.restore();
       g.globalAlpha *= base.opacity; g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(t, 0, 0);
-    } else { setShadow(g, l, k); paint(g, M, l, ov); }
+    } else if (l.glow || l.line) { const t = around(M, l, ov, k, W, H); g.setTransform(1, 0, 0, 1, 0, 0); setShadow(g, l, k); g.drawImage(t, 0, 0); } else { setShadow(g, l, k); paint(g, M, l, ov); }
     g.restore();
   }
   g.restore();
@@ -161,7 +176,7 @@ export function flatten(k, { bg = S.bg } = {}) {
 
 /** Une varias capas en una sola imagen, conservando la densidad de la más nítida. */
 export function mergeLayers(ls, name) {
-  const bs = ls.map((l) => { const b = box(l), s = l.shadow, m = s ? s.blur * 2 + Math.max(Math.abs(s.x), Math.abs(s.y)) : 0; return { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m }; });
+  const bs = ls.map((l) => { const b = box(l), s = l.shadow, m = (s ? s.blur * 2 + Math.max(Math.abs(s.x), Math.abs(s.y)) : 0) + (l.glow ? l.glow.size * 1.6 : 0) + (l.line ? l.line.size : 0) + 1; return { x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m }; });
   const u = boundsOf(bs.flatMap((b) => [[b.x, b.y], [b.x + b.w, b.y + b.h]]));
   let k = Math.max(1, ...ls.map((l) => 1 / Math.min(Math.abs(l.sx), Math.abs(l.sy)))); k = Math.min(k, 3); k *= fitScale(u.w * k, u.h * k);
   const c = canvas(u.w * k, u.h * k);

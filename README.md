@@ -33,7 +33,7 @@ En [`editor/`](editor/) hay una segunda página, independiente de los visuales: 
 - **Capas**: añadir fotos, ordenar, bloquear, ocultar, combinar, 16 modos de fusión, opacidad, sombra y recorte con la capa de abajo
 - **Recortar**: tocar un objeto o detectar personas, lazo, pincel, rectángulo, elipse y color. Conservar, borrar o separar en otra capa
 - **Deformar**: perspectiva, malla y licuar
-- **Quitar** objetos con relleno, **clonar**, **borrar y restaurar**, **desvanecer**, **encuadrar**, ajustes de luz y color, texto, pincel y formas
+- **Quitar** objetos con relleno, **clonar**, **borrar y restaurar**, **desvanecer**, **encuadrar**, ajustes de luz y color, efectos (ruido, brillo alrededor, contorno, resplandor, viñeta), texto, pincel y formas
 - **Descargar** en PNG, JPG o WebP al tamaño original o mayor. El proyecto con capas se guarda solo en el navegador y también como archivo `.montaje`
 
 No hay servidor ni compilación: las fotos se procesan en el dispositivo. Pruebas: `node --test editor/tests/*.test.mjs`.

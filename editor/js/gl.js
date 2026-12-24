@@ -14,19 +14,32 @@ precision highp float; in vec2 uv; out vec4 o; uniform sampler2D img;`;
 const FS_COPY = HEAD + `void main(){ o=texture(img,uv); }`;
 const FS_LIQ = HEAD + `uniform sampler2D field; void main(){ o=texture(img,uv+texture(field,uv).rg); }`;
 const FS_ADJ = HEAD + `
-uniform vec2 px; uniform float expo,con,sat,temp,sha,hig,blur,edge;
+uniform vec2 px; uniform float noise,grain,ncol,sharp,bloom,vig,chroma,pix; uniform float expo,con,sat,temp,sha,hig,blur,edge;
 vec4 tap(vec2 p,float l){ vec4 c=textureLod(img,p,l); if(edge>.5){ vec2 q=step(vec2(0),p)*step(p,vec2(1)); c*=q.x*q.y; } return c; }
+float h1(uvec3 v){ v=v*1664525u+1013904223u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; return float(v.z>>8u)/16777215.; }
+float gr(vec2 p,uint s){ vec2 i=floor(p),f=p-i; f=f*f*(3.-2.*f); uvec2 a=uvec2(i+8.);
+  float n=mix(mix(h1(uvec3(a,s)),h1(uvec3(a+uvec2(1,0),s)),f.x),mix(h1(uvec3(a+uvec2(0,1),s)),h1(uvec3(a+uvec2(1,1),s)),f.x),f.y);
+  return n+h1(uvec3(uvec2(floor(p*1.7)+8.),s+9u))-1.; }
+vec3 col(vec2 p,float l,vec3 d){ vec4 c=textureLod(img,p,l); return c.a>.02?c.rgb/c.a:d; }
 void main(){
-  vec4 c;
+  vec2 full=1./px; float side=max(full.x,full.y);
+  vec4 c; vec2 uv0=uv; vec2 uv=uv0; float lp=0.;
+  if(pix>0.){ vec2 q=px*max(1.,pix*side); uv=(floor(uv0/q)+.5)*q; lp=log2(max(1.,pix*side)); }
   if(blur>.3){
     float l=max(0.,log2(blur/5.)); float w=0.; c=vec4(0);
     for(int i=0;i<64;i++){ float r=sqrt((float(i)+.5)/64.)*2.2, a=float(i)*2.39996323; float g=exp(-r*r*.5);
       c+=tap(uv+vec2(cos(a),sin(a))*r*blur*px,l)*g; w+=g; }
     c/=w;
-  } else c=texture(img,uv);
+  } else c=pix>0.?textureLod(img,min(uv,vec2(1)),lp):texture(img,uv);
   if(edge>.5){ o=c*clamp((c.a-.5)*2.,0.,1.)/max(c.a,1e-4); return; }
   if(c.a<=0.){ o=vec4(0); return; }
   vec3 k=c.rgb/c.a;
+  if(chroma>0.){ vec2 d=vec2(chroma*side,0)*px; k.r=col(uv+d,lp,k).r; k.b=col(uv-d,lp,k).b; }
+  if(sharp>0.){ float r=max(1.,side/1600.); vec3 m=vec3(0); for(int i=0;i<8;i++){ float a=float(i)*.785398; m+=col(uv+vec2(cos(a),sin(a))*r*px,max(0.,log2(r)),k); } k+=(k-m/8.)*sharp*2.5; }
+  if(bloom>0.){ float R=side*.035, l=max(0.,log2(R/5.)), w=0.; vec3 m=vec3(0);
+    for(int i=0;i<48;i++){ float r=sqrt((float(i)+.5)/48.)*2.2,a=float(i)*2.39996323,g=exp(-r*r*.5); vec3 t=textureLod(img,uv+vec2(cos(a),sin(a))*r*R*px,l).rgb; m+=t*smoothstep(.35,.95,max(t.r,max(t.g,t.b)))*g; w+=g; }
+    k=1.-(1.-clamp(k,0.,1.))*(1.-clamp(m/w*bloom*1.3,0.,1.)); }
+  k=max(k,0.);
   k=pow(pow(k,vec3(2.2))*exp2(expo*1.6),vec3(1./2.2));
   float y=clamp(dot(k,vec3(.2126,.7152,.0722)),0.,1.);
   k*=1.+sha*.9*pow(1.-y,3.)+hig*.45*y*y;
@@ -34,6 +47,8 @@ void main(){
   k=(k-.5)*(con>0.?1.+con*.9:1.+con*.7)+.5;
   y=dot(k,vec3(.2126,.7152,.0722));
   k=mix(vec3(y),k,sat>0.?1.+sat*1.2:1.+sat);
+  if(vig>0.) k*=1.-vig*smoothstep(.25,.78,length(uv0-.5));
+  if(noise>0.){ vec2 p=uv0*full/max(1.,grain*side); float n=gr(p,1u); vec3 z=vec3(n); if(ncol>.5) z=vec3(n,gr(p,2u),gr(p,3u)); y=clamp(dot(k,vec3(.2126,.7152,.0722)),0.,1.); k+=z*noise*.55*(.45+2.2*y*(1.-y)); }
   o=vec4(clamp(k,0.,1.)*c.a,c.a);
 }`;
 
@@ -139,6 +154,6 @@ export function adjust(src, adj, w = src.width, h = src.height, edge = false) {
   const g = get(), { gl } = g, u = g.adj.u; gl.useProgram(g.adj.p); texture(g, src);
   const side = Math.max(src.width, src.height);
   gl.uniform2f(u.px, 1 / src.width, 1 / src.height); gl.uniform1f(u.blur, (adj.blur || 0) * side); gl.uniform1f(u.edge, edge ? 1 : 0);
-  for (const k of ['expo', 'con', 'sat', 'temp', 'sha', 'hig']) gl.uniform1f(u[k], adj[k] || 0);
+  for (const k of ['expo', 'con', 'sat', 'temp', 'sha', 'hig', 'noise', 'grain', 'ncol', 'sharp', 'bloom', 'vig', 'chroma', 'pix']) gl.uniform1f(u[k], adj[k] || 0);
   return run(g, g.adj, w, h, quad(w, h), QI);
 }

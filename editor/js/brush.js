@@ -13,7 +13,7 @@ function tip(hard, color) {
 }
 
 export class Stroke {
-  /** op: 'paint' | 'erase' | 'clone'. En clone, `from` es una copia fija y dx,dy el desplazamiento. */
+  /** op: 'paint' | 'erase' | 'clone' | 'replace'. replace funde el destino con `from` según la pincelada. En clone, `from` es una copia fija y dx,dy el desplazamiento. */
   constructor({ target, op = 'paint', color = '#ffffff', size, hard = 1, alpha = 1, from = null, dx = 0, dy = 0 }) {
     Object.assign(this, { target, op, color, size, hard, alpha, from, dx, dy, tiles: new Map(), pts: [], carry: 0 });
   }
@@ -61,12 +61,13 @@ export class Stroke {
     let r = null; const g = cx(this.target);
     for (const t of this.tiles.values()) if (t.dirty) {
       t.dirty = false; let ink = t.buf;
-      if (this.op === 'clone') {
+      if (this.from) {
         ink = canvas(t.w, t.h); const k = cx(ink); k.drawImage(t.buf, 0, 0); k.globalCompositeOperation = 'source-in';
         k.drawImage(this.from, -t.x - this.dx, -t.y - this.dy);
       }
       g.save(); clean(g); g.clearRect(t.x, t.y, t.w, t.h); g.drawImage(t.before, t.x, t.y);
-      g.globalAlpha = this.alpha; g.globalCompositeOperation = this.op === 'erase' ? 'destination-out' : 'source-over'; g.drawImage(ink, t.x, t.y); g.restore();
+      g.globalAlpha = this.alpha; g.globalCompositeOperation = this.op === 'erase' || this.op === 'replace' ? 'destination-out' : 'source-over'; g.drawImage(this.op === 'replace' ? t.buf : ink, t.x, t.y);
+      if (this.op === 'replace') { g.globalCompositeOperation = 'lighter'; g.drawImage(ink, t.x, t.y); } g.restore();
       const x0 = Math.min(r ? r.x : Infinity, t.x), y0 = Math.min(r ? r.y : Infinity, t.y);
       r = { x: x0, y: y0, w: Math.max(r ? r.x + r.w : 0, t.x + t.w) - x0, h: Math.max(r ? r.y + r.h : 0, t.y + t.h) - y0 };
     }

@@ -6,7 +6,7 @@ import { clamp } from './geom.js';
 export const V = { s: 1, tx: 0, ty: 0, w: 1, h: 1, dpr: 1, fitted: true, over: null, noClip: false, flash: 0, tool: null, bare: false };
 let main, top, stage, raf = 0;
 const pts = new Map();
-let mode = null, pinch = null, space = false;
+let viaTool = false, mode = null, pinch = null, space = false;
 export let cursor = null;
 
 export const toDoc = (x, y) => [(x - V.tx) / V.s, (y - V.ty) / V.s];
@@ -70,13 +70,14 @@ export function initView(el, m, t) {
     e.preventDefault(); document.activeElement?.blur?.(); try { top.setPointerCapture(e.pointerId); } catch {}
     const p = pt(e); pts.set(e.pointerId, p); cursor = p;
     if (pts.size === 1) {
+      viaTool = false;
       if (space || e.button === 1) mode = 'pan';
-      else { mode = 'tool'; if (V.tool?.down?.(p) === 'pan') mode = 'pan'; }
+      else { mode = 'tool'; if (V.tool?.down?.(p) === 'pan') { mode = 'pan'; viaTool = true; } }
     } else if (pts.size === 2) {
-      if (mode === 'tool') V.tool?.cancel?.();
+      if (mode === 'tool' || viaTool) V.tool?.cancel?.();
       const [a, b] = [...pts.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), mx, my };
-      const [dx, dy] = toDoc(mx, my); mode = V.tool?.pinchStart?.({ x: mx, y: my, dx, dy }) ? 'pinch' : 'zoom';
+      const [dx, dy] = toDoc(mx, my); mode = V.tool?.pinchStart?.({ x: mx, y: my, dx, dy, a, b }) ? 'pinch' : 'zoom';
     }
     redraw();
   });
@@ -97,7 +98,7 @@ export function initView(el, m, t) {
   const end = (e) => {
     if (!pts.has(e.pointerId)) return;
     const p = e.type === 'pointerup' ? pt(e) : pts.get(e.pointerId); pts.delete(e.pointerId);
-    if (mode === 'tool') { if (e.type === 'pointercancel') V.tool?.cancel?.(); else V.tool?.up?.(p); mode = null; }
+    if (mode === 'tool' || (mode === 'pan' && viaTool)) { if (e.type === 'pointercancel') V.tool?.cancel?.(); else V.tool?.up?.(p); mode = null; }
     else if (mode === 'pinch') { V.tool?.pinchEnd?.(); mode = 'done'; }
     else if (mode === 'zoom') mode = 'done';
     if (!pts.size) { mode = null; pinch = null; }

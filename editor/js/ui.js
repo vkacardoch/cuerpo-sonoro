@@ -13,13 +13,13 @@ export function chips(items, value, on, label) {
     el('button', { type: 'button', class: 'chip', 'aria-pressed': String(v === value), onclick: () => on(v) }, ic ? el('span', { class: 'ic', html: icon(ic) }) : null, t)));
 }
 export function slider(label, { min = 0, max = 100, step = 1, value, def = null, fmt = (v) => Math.round(v), input, change }) {
-  const out = el('output', {}, fmt(value)), pct = () => r.style.setProperty('--p', ((r.value - min) / (max - min)) * 100 + '%');
+  const out = el('output', {}, fmt(value)), pct = () => r.style.setProperty('--p', (r.value - min) / (max - min));
   const r = el('input', { type: 'range', min, max, step, 'aria-label': label });
   r.value = value; pct();
   let dirty = false;
   r.addEventListener('input', () => { dirty = true; out.textContent = fmt(+r.value); pct(); input?.(+r.value); });
   r.addEventListener('change', () => { if (dirty) { dirty = false; change?.(+r.value); } });
-  if (def != null) { const reset = () => { if (+r.value === def) return; r.value = def; out.textContent = fmt(def); pct(); input?.(def); change?.(def); }; r.addEventListener('dblclick', reset); out.addEventListener('click', reset); out.title = 'Volver al valor inicial'; out.className = 'can'; }
+  if (def != null) { let tap = 0; const reset = () => { if (+r.value === def) return; r.value = def; out.textContent = fmt(def); pct(); input?.(def); change?.(def); }; r.addEventListener('dblclick', reset); out.addEventListener('click', (e) => { if (e.timeStamp - tap < 450) reset(); tap = e.timeStamp; }); out.title = 'Doble toque: valor inicial'; out.className = 'can'; }
   return el('label', { class: 'slider' }, el('span', { class: 'lab' }, label), out, r);
 }
 export function toggle(label, value, on) {

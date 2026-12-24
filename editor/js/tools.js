@@ -15,8 +15,10 @@ export const app = { setTool: null, panel: null, addPhotos: null }; // lo comple
 const refresh = () => app.panel();
 const local = (l, p) => apply(inv(matrix(l)), p.dx, p.dy);
 const pxScale = (l) => V.s * Math.sqrt(Math.abs(l.sx * l.sy)); // píxeles de pantalla por píxel de capa
-const needLayer = () => note('Toca una capa en la imagen o en la lista para trabajar con ella.');
+const needLayer = () => note('Ninguna capa elegida. Con dos dedos acercas la vista; toca una capa para trabajar con ella.');
 const usable = (l) => { if (!l) { toast('Primero elige una capa.'); return false; } if (!l.visible) { toast('Esta capa está oculta.'); return false; } return true; };
+/** Capa activa lista para editar. Si no hay ninguna, el toque solo elige la que está debajo. */
+const ready = (p) => { const l = active(); if (l) return usable(l) ? l : null; const t = hit(p.dx, p.dy); if (t) { S.active = t.id; changed('active'); toast('Ahora trabajas en «' + t.name + '».'); } return null; };
 const vectorToImage = (l) => { if (rasterize(l)) toast('El texto o la forma ahora es una imagen: ya no se puede reescribir.'); };
 
 const ACC = '#e5281b';
@@ -40,6 +42,8 @@ function hit(dx, dy) {
 }
 const inPoly = (q, x, y) => { let r = false; for (let i = 0, j = 3; i < 4; j = i++) { const [a, b] = q[i], [c, d] = q[j]; if ((b > y) !== (d > y) && x < ((c - a) * (y - b)) / (d - b) + a) r = !r; } return r; };
 
+/** Los dos dedos deben caer sobre la capa (o a su alrededor, si se ve muy pequeña). */
+const onLayer = (l, p) => { const q = handles(l).q, small = Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]) < 150; return inPoly(q, p.x, p.y) && (small || (inPoly(q, p.a.x, p.a.y) && inPoly(q, p.b.x, p.b.y))); };
 let mv = null, guides = [], free = false;
 const handles = (l) => {
   const q = corners(l).map((p) => toView(...p)), mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -70,12 +74,13 @@ const base = {
       if (inPoly(h.q, p.x, p.y)) { mv = { ...o, kind: 'move', inside: true }; return; }
     }
     const t = hit(p.dx, p.dy);
-    if (t && t.id !== S.active) { S.active = t.id; changed('active'); if (!t.locked) { mv = { l0: { ...t }, p, b: bounds(t), l: t, kind: 'move' }; return; } }
-    mv = { kind: 'pan', p, empty: !t }; return 'pan';
+    // La capa se elige al arrastrar o al levantar el dedo: así, dos dedos siguen acercando la vista.
+    if (t && !t.locked) { mv = { l0: { ...t }, p, b: bounds(t), l: t, kind: 'move', pick: true, prev: S.active }; return; }
+    mv = { kind: 'pan', p }; return 'pan';
   },
   move(p) {
     if (!mv || mv.kind === 'pan') return;
-    const { l, l0, b } = mv; if (!mv.on && Math.hypot(p.x - mv.p.x, p.y - mv.p.y) < (p.touch ? 6 : 3)) return; mv.on = true;
+    const { l, l0, b } = mv; if (!mv.on && Math.hypot(p.x - mv.p.x, p.y - mv.p.y) < (p.touch ? 6 : 3)) return; if (!mv.on && mv.pick) { S.active = l.id; changed('active'); } mv.on = true;
     if (mv.kind === 'move') { l.x = l0.x + p.dx - mv.p.dx; l.y = l0.y + p.dy - mv.p.dy; snapMove(l); }
     if (mv.kind === 'rot') {
       let r = l0.rot + Math.atan2(p.dy - mv.c[1], p.dx - mv.c[0]) - mv.a; const q = Math.PI / 4, n = Math.round(r / q) * q; if (Math.abs(r - n) < .035) r = n;
@@ -96,11 +101,12 @@ const base = {
   up(p) {
     const m = mv; mv = null; guides = []; if (!m) return;
     if (m.on) { if (m.kind === 'corner' || m.kind === 'side') { settle(m.l); } commit(m.kind === 'move' ? 'Mover' : m.kind === 'rot' ? 'Girar' : 'Escalar'); return; }
-    if (m.inside) { const t = hit(p.dx, p.dy); if (t && t.id !== S.active) { S.active = t.id; changed('active'); } }
-    else if (m.kind === 'pan' && m.empty && Math.hypot(p.x - m.p.x, p.y - m.p.y) < 4 && S.active) { S.active = null; changed('active'); }
+    if (m.kind !== 'pan' && !m.inside && !m.pick) return; if (Math.hypot(p.x - m.p.x, p.y - m.p.y) > (p.touch ? 12 : 4)) return;
+    // Un toque en vacío o en el fondo fijo suelta la capa elegida.
+    const t = hit(p.dx, p.dy), id = t && (!t.locked || !S.active) ? t.id : null; if (id !== S.active) { S.active = id; changed('active'); }
   },
-  cancel() { if (mv?.on) Object.assign(mv.l, mv.l0); mv = null; guides = []; },
-  pinchStart(p) { const l = active(); if (!l || l.locked || !l.visible || !inPoly(handles(l).q, p.x, p.y)) return false; mv = { l, l0: { ...l }, b: bounds(l), c: [p.dx, p.dy] }; return true; },
+  cancel() { if (mv?.on) { Object.assign(mv.l, mv.l0); if (mv.pick) { S.active = mv.prev; changed('active'); } } mv = null; guides = []; },
+  pinchStart(p) { const l = active(); if (!l || l.locked || !l.visible || !onLayer(l, p)) return false; mv = { l, l0: { ...l }, b: bounds(l), c: [p.dx, p.dy] }; return true; },
   pinch(k, r, dx, dy) {
     const { l, l0, c } = mv; Object.assign(l, l0); const q = apply(inv(matrix(l)), ...c), n = Math.round((l0.rot + r) / (Math.PI / 2)) * Math.PI / 2;
     l.sx *= k; l.sy *= k; l.rot = Math.abs(l0.rot + r - n) < .05 ? n : l0.rot + r; pin(l, ...q, c[0] + dx, c[1] + dy);
@@ -124,7 +130,7 @@ function place(l, mode) {
   if (mode !== 'center') { const k = (mode === 'fit' ? Math.min : Math.max)(S.w / b0.w, S.h / b0.h); l.sx *= k; l.sy *= k; }
   const b = box(l); l.x += S.w / 2 - (b.x + b.w / 2); l.y += S.h / 2 - (b.y + b.h / 2); settle(l); commit('Colocar');
 }
-export function duplicate(l) { const n = insert({ ...makeLayer({}), ...l, id: makeLayer({}).id, name: l.name.replace(/ copia$/, '') + ' copia', locked: false, x: l.x + S.w * .03, y: l.y + S.h * .03, adj: l.adj && { ...l.adj }, shadow: l.shadow && { ...l.shadow }, data: l.data && { ...l.data } }, index(l) + 1); if (n.src && !n.data) { n.src = copy(l.src); } if (l.mask) n.mask = copy(l.mask); commit('Duplicar'); return n; }
+export function duplicate(l) { const n = insert({ ...makeLayer({}), ...l, id: makeLayer({}).id, name: l.name.replace(/ copia$/, '') + ' copia', locked: false, x: l.x + S.w * .03, y: l.y + S.h * .03, adj: l.adj && { ...l.adj }, shadow: l.shadow && { ...l.shadow }, glow: l.glow && { ...l.glow }, line: l.line && { ...l.line }, data: l.data && { ...l.data } }, index(l) + 1); if (n.src && !n.data) { n.src = copy(l.src); } if (l.mask) n.mask = copy(l.mask); commit('Duplicar'); return n; }
 export function remove(l) { const i = index(l); S.layers.splice(i, 1); if (S.layers[0]) S.layers[0].clip = false; S.active = (S.layers[i - 1] || S.layers[i])?.id || null; S.sel = null; commit('Eliminar capa'); toast('Capa eliminada.', ['Deshacer', app.undo]); }
 export function reorder(l, d) { const i = index(l), j = clamp(i + d, 0, S.layers.length - 1); if (i === j) return; S.layers.splice(i, 1); S.layers.splice(j, 0, l); S.layers[0].clip = false; commit('Ordenar capas'); }
 export function mergeDown(l) { const i = index(l); if (i < 1) return; const low = S.layers[i - 1], m = mergeLayers([low, l], low.name); m.locked = low.locked; S.layers.splice(i - 1, 2, m); S.active = m.id; S.sel = null; commit('Combinar capas'); }
@@ -133,7 +139,8 @@ const deg = (r) => { let d = (r * 180 / Math.PI) % 360; if (d > 180) d -= 360; i
 function movePanel() {
   const l = active(); if (!l) return [needLayer()];
   const b = (t, ic, f, o) => btn(t, ic, f, { disabled: l.locked, ...o });
-  if (l.locked) return [group(btn('Desbloquear', 'lock-open', () => { l.locked = false; commit('Desbloquear'); }, { class: 'main' }), btn('Duplicar', 'copy', () => duplicate(l))), note('Esta capa está fija para que no se mueva sin querer. Puedes recortarla, borrarla o deformarla igual.')];
+  const release = btn('Soltar capa', 'x', () => { S.active = null; changed('active'); }, { title: 'Dejar de editar esta capa (Esc)' });
+  if (l.locked) return [group(btn('Desbloquear', 'lock-open', () => { l.locked = false; commit('Desbloquear'); }, { class: 'main' }), btn('Duplicar', 'copy', () => duplicate(l))), note('Esta capa está fija para que no se mueva sin querer. Puedes recortarla, borrarla o deformarla igual.'), release];
   return [
     group(b('Llenar', 'expand', () => place(l, 'fill')), b('Encajar', 'scan', () => place(l, 'fit')), b('Centrar', 'align-horizontal-justify-center', () => place(l, 'center')),
       b('Voltear', 'flip-vertical-2', () => transformBy(l, () => { l.sx *= -1; l.rot *= -1; }, 'Voltear'), { title: 'Voltear en horizontal' }), b('Voltear en vertical', 'flip-horizontal-2', () => transformBy(l, () => { l.sy *= -1; l.rot *= -1; }, 'Voltear'), { only: true }),
@@ -141,13 +148,13 @@ function movePanel() {
       b('Subir', 'arrow-up', () => reorder(l, 1), { only: true, title: 'Traer adelante' }), b('Bajar', 'arrow-down', () => reorder(l, -1), { only: true, title: 'Enviar atrás' }),
       b('Duplicar', 'copy', () => duplicate(l)), b('Eliminar', 'trash-2', () => remove(l))),
     slider('Ángulo', { min: -180, max: 180, step: .1, value: deg(l.rot), def: 0, fmt: (v) => v.toFixed(1).replace('.', ',') + '°', input: (v) => { const bb = bounds(l), u = bb.x + bb.w / 2, w = bb.y + bb.h / 2, c = apply(matrix(l), u, w); l.rot = v * Math.PI / 180; pin(l, u, w, ...c); redraw(); }, change: () => commit('Girar') }),
-    opacity(l), toggle('Estirar libremente desde las esquinas', free, (v) => { free = v; }),
+    opacity(l), toggle('Estirar libremente desde las esquinas', free, (v) => { free = v; }), release,
   ];
 }
 const opacity = (l) => slider('Opacidad', { value: l.opacity * 100, def: 100, fmt: (v) => Math.round(v) + ' %', input: (v) => { l.opacity = v / 100; redraw(); }, change: () => commit('Opacidad') });
 
 // ── Selección (Recortar y Quitar objetos) ────────────────────────────────────
-const cut = { mode: 'object', sub: false, feather: 1, tol: 32, near: true, size: 44 };
+const cut = { mode: 'object', sub: false, feather: 0, tol: 32, near: true, size: 44, look: false };
 const rm = { mode: 'brush', sub: false, feather: 0, tol: 32, near: true, size: 44 };
 const HINT = {
   object: 'Toca lo que quieras seleccionar. Puedes tocar varias cosas.', lasso: 'Rodea la zona con el dedo o el ratón.', rect: 'Arrastra para marcar un rectángulo.', ellipse: 'Arrastra para marcar una elipse.',
@@ -155,16 +162,17 @@ const HINT = {
 };
 function selectionTool(cfg, items, actions) {
   let d = null, stroke = null;
-  const start = (p) => { const l = active(); return usable(l) ? l : null; };
-  return {
+    return {
     brush: () => (cfg.mode === 'brush' ? cfg.size : 0),
     enter() { if (cfg.mode === 'object') preload('object'); },
-    async person() { const l = active(); if (!usable(l)) return; await busy('Buscando personas…', async () => { if (!await sel.person(l, cfg.sub)) toast('No se encontró ninguna persona en esta capa.'); }); },
+    leave() { cfg.look = false; V.over = null; sel.dropPreview(); },
+    frame() { const l = active(); V.over = cfg.look && l?.visible ? sel.preview(l) : null; },
+    async person() { const l = active(); if (!usable(l)) return; await busy('Buscando personas…', async () => { if (!await sel.person(l, cfg.sub, cfg.feather)) toast('No se encontró ninguna persona en esta capa.'); }); },
     down(p) {
-      const l = start(p); if (!l) return; const q = local(l, p);
+      const l = ready(p); if (!l) return; const q = local(l, p);
       if (cfg.mode === 'brush') {
         const s = sel.current(l) || sel.draft(l); S.sel = s; const k = s.c.width / l.src.width;
-        stroke = new Stroke({ target: s.c, op: cfg.sub ? 'erase' : 'paint', size: cfg.size / pxScale(l) * k, hard: 1 }); stroke.k = k; stroke.add(q[0] * k, q[1] * k); stroke.flush(); bump(s.c); return;
+        stroke = new Stroke({ target: s.c, op: cfg.sub ? 'erase' : 'paint', size: cfg.size / pxScale(l) * k, hard: 1 - cfg.feather / 30 }); stroke.k = k; stroke.add(q[0] * k, q[1] * k); stroke.flush(); bump(s.c); return;
       }
       d = { l, a: q, pts: [q], p };
     },
@@ -176,21 +184,22 @@ function selectionTool(cfg, items, actions) {
       if (stroke) { stroke.finish(); bump(stroke.target); const s = stroke; stroke = null; commit('Selección', s.patches()); return; }
       if (!d) return; const { l, a, pts, p: p0 } = d; d = null; const b = local(l, p), moved = Math.hypot(p.x - p0.x, p.y - p0.y);
       const inside = b[0] >= 0 && b[1] >= 0 && b[0] < l.src.width && b[1] < l.src.height;
+      if (moved < 6 && sel.current(l) && !inside && !hit(p.dx, p.dy)) { sel.clear(); toast('Selección soltada.', ['Deshacer', app.undo]); return; }
       if (cfg.mode === 'object' || cfg.mode === 'wand') {
         if (!inside) { const t = hit(p.dx, p.dy); if (t) { S.active = t.id; changed('active'); toast('Ahora trabajas en «' + t.name + '».'); } return; }
-        if (cfg.mode === 'wand') sel.wand(l, ...b, cfg.tol, cfg.near, cfg.sub); else await busy('Buscando el objeto…', () => sel.object(l, ...b, cfg.sub));
+        if (cfg.mode === 'wand') sel.wand(l, ...b, cfg.tol, cfg.near, cfg.sub, cfg.feather); else await busy('Buscando el objeto…', () => sel.object(l, ...b, cfg.sub, cfg.feather));
       } else if (moved > 5 || pts.length > 6) {
-        if (cfg.mode === 'lasso') sel.add(l, (g) => { g.beginPath(); pts.forEach((q) => g.lineTo(...q)); g.closePath(); g.fill(); }, cfg.sub);
+        if (cfg.mode === 'lasso') sel.add(l, (g) => { g.beginPath(); pts.forEach((q) => g.lineTo(...q)); g.closePath(); g.fill(); }, cfg.sub, cfg.feather);
         else { // en ejes de pantalla, aunque la capa esté girada
           const A = p0, B = p, m = inv(matrix(l)), P = (x, y) => apply(m, ...toDoc(x, y)), n = cfg.mode === 'rect' ? null : 72, q = [];
           if (n) for (let i = 0; i < n; i++) { const t = i / n * 2 * Math.PI; q.push(P((A.x + B.x) / 2 + Math.cos(t) * (B.x - A.x) / 2, (A.y + B.y) / 2 + Math.sin(t) * (B.y - A.y) / 2)); } else q.push(P(A.x, A.y), P(B.x, A.y), P(B.x, B.y), P(A.x, B.y));
-          sel.add(l, (g) => { g.beginPath(); q.forEach((z) => g.lineTo(...z)); g.closePath(); g.fill(); }, cfg.sub);
+          sel.add(l, (g) => { g.beginPath(); q.forEach((z) => g.lineTo(...z)); g.closePath(); g.fill(); }, cfg.sub, cfg.feather);
         }
       }
     },
     cancel() { if (stroke) { stroke.cancel(); bump(stroke.target); stroke = null; revert(); } d = null; },
     overlay(o) {
-      const l = active(); if (!l) return; if (l.visible) sel.overlay(o, V, l, cfg.feather);
+      const l = active(); if (!l) return; if (l.visible && !cfg.look) sel.overlay(o, V, l);
       o.setLineDash([5, 5]); line(o, corners(l).map((p) => toView(...p)), true, 1); o.setLineDash([]);
       if (d?.now) {
         const A = d.p, B = d.now;
@@ -203,13 +212,14 @@ function selectionTool(cfg, items, actions) {
       const l = active(); if (!l) return [needLayer()]; const empty = sel.isEmpty(l), t = this;
       return [
         chips(items, cfg.mode, (m) => { if (m === 'person') { t.person(); return; } cfg.mode = m; if (m === 'object') preload('object'); refresh(); redraw(); }, 'Forma de seleccionar'),
-        note(empty ? HINT[cfg.mode] : 'En rojo, lo seleccionado. ' + (cfg.sub ? 'Ahora estás quitando zonas.' : 'Puedes seguir sumando zonas.')),
+        note(empty ? HINT[cfg.mode] : cfg.look ? 'Así quedaría al conservar. Puedes seguir seleccionando.' : 'En rojo, lo seleccionado. ' + (cfg.sub ? 'Ahora estás quitando zonas.' : 'Puedes seguir sumando zonas.')),
         actions(l, empty),
         group(chips([[false, 'Sumar', 'plus'], [true, 'Restar', 'minus']], cfg.sub, (v) => { cfg.sub = v; refresh(); }, 'Sumar o restar'), btn('Invertir', 'blend', () => sel.invert(l)), btn('Limpiar', 'x', sel.clear, { disabled: empty })),
         cfg.mode === 'brush' ? sizeSlider(cfg) : null,
         cfg.mode === 'wand' ? slider('Tolerancia', { min: 2, max: 120, value: cfg.tol, input: (v) => { cfg.tol = v; } }) : null,
         cfg.mode === 'wand' ? toggle('Solo la zona unida', cfg.near, (v) => { cfg.near = v; }) : null,
-        cfg === cut && !empty ? slider('Suavizar borde', { min: 0, max: 30, step: .5, value: cfg.feather, fmt: (v) => v.toFixed(1).replace('.', ','), input: (v) => { cfg.feather = v; redraw(); } }) : null,
+        cfg === cut ? slider('Borde suave', { min: 0, max: 30, step: .5, value: cfg.feather, fmt: (v) => (v ? v.toFixed(1).replace('.', ',') : 'Nítido'), input: (v) => { cfg.feather = v; } }) : null,
+        cfg === cut ? note('Vale para lo próximo que selecciones. Lo ya marcado no cambia.') : null,
       ];
     },
   };
@@ -219,10 +229,11 @@ const sizeSlider = (cfg, label = 'Tamaño') => slider(label, { min: 1, max: 240,
 const cutTool = selectionTool(cut,
   [['object', 'Objeto', 'mouse-pointer-click'], ['person', 'Persona', 'user-round'], ['lasso', 'Lazo', 'lasso'], ['brush', 'Pincel', 'brush'], ['rect', 'Rectángulo', 'square-dashed'], ['ellipse', 'Elipse', 'circle-dashed'], ['wand', 'Color', 'wand-sparkles']],
   (l, empty) => group(
-    btn('Conservar', 'check', () => { vectorToImage(l); sel.keepSel(l, cut.feather); toast('Fondo quitado. Con Borrador › Restaurar puedes recuperar zonas.'); }, { class: 'main', disabled: empty, title: 'Deja solo lo seleccionado' }),
-    btn('Borrar', 'trash-2', () => { vectorToImage(l); sel.eraseSel(l, cut.feather); }, { disabled: empty, title: 'Borra lo seleccionado' }),
-    btn('Separar', 'layers', () => { if (sel.lift(l, cut.feather, true)) app.setTool('move'); }, { disabled: empty, title: 'Mueve lo seleccionado a una capa nueva' }),
-    btn('Copiar a capa', 'copy', () => { if (sel.lift(l, cut.feather, false)) app.setTool('move'); }, { disabled: empty })));
+    btn('Conservar', 'check', () => { vectorToImage(l); sel.keepSel(l); toast('Fondo quitado. Con Borrador › Restaurar puedes recuperar zonas.'); }, { class: 'main', disabled: empty, title: 'Deja solo lo seleccionado' }),
+    btn(cut.look ? 'Ver selección' : 'Ver resultado', cut.look ? 'eye-off' : 'eye', () => { cut.look = !cut.look; refresh(); redraw(); }, { disabled: empty, pressed: cut.look && !empty, title: 'Muestra cómo queda sobre las capas de detrás' }),
+    btn('Borrar', 'trash-2', () => { vectorToImage(l); sel.eraseSel(l); }, { disabled: empty, title: 'Borra lo seleccionado' }),
+    btn('Separar', 'layers', () => { if (sel.lift(l, true)) app.setTool('move'); }, { disabled: empty, title: 'Mueve lo seleccionado a una capa nueva' }),
+    btn('Copiar a capa', 'copy', () => { if (sel.lift(l, false)) app.setTool('move'); }, { disabled: empty })));
 
 let again = null;
 async function heal(l, seed) {
@@ -253,7 +264,7 @@ const removeTool = selectionTool(rm, [['brush', 'Pincel', 'brush'], ['object', '
   empty && again && again.id === l.id && again.src === l.src ? btn('Probar otro relleno', 'rotate-ccw', () => { const s = again.sel; app.undo(); S.sel = s; heal(layer(l.id), (Math.random() * 1e9) | 0); }) : null));
 
 // ── Borrador, pincel y clonar ────────────────────────────────────────────────
-const er = { size: 60, hard: .7, alpha: 1, mode: 'erase' }, br = { size: 18, hard: 1, alpha: 1, color: '#e5281b', where: 'new' }, cl = { size: 60, hard: .5, alpha: 1, from: null };
+const er = { size: 60, hard: .7, alpha: 1, mode: 'erase', soft: 20 }, br = { size: 18, hard: 1, alpha: 1, color: '#e5281b', where: 'new' }, cl = { size: 60, hard: .5, alpha: 1, from: null };
 const strokeTool = (cfg, begin, label, panel, extra = {}) => {
   let st = null, l = null;
   return {
@@ -269,13 +280,17 @@ const strokeTool = (cfg, begin, label, panel, extra = {}) => {
 const edge = (cfg) => [sizeSlider(cfg), slider('Dureza', { value: cfg.hard * 100, fmt: (v) => Math.round(v) + ' %', input: (v) => { cfg.hard = v / 100; } }), slider('Opacidad', { min: 1, value: cfg.alpha * 100, fmt: (v) => Math.round(v) + ' %', input: (v) => { cfg.alpha = v / 100; } })];
 
 const eraser = strokeTool(er, (p, l) => {
-  if (!usable(l)) return null; vectorToImage(l);
+  if (!ready(p)) return null; vectorToImage(l);
+  if (er.mode === 'soften') { // el borde se funde con una copia suavizada, solo bajo la pincelada
+    const m = ownMask(l), v = copy(m), g = cx(v); g.globalCompositeOperation = 'destination-in'; g.drawImage(l.src, 0, 0); const from = gl.adjust(v, { blur: er.soft * .0006 }, v.width, v.height, true);
+    return { l, stroke: () => ({ target: m, op: 'replace', from }) };
+  }
   if (l.kind === 'draw' && er.mode === 'erase') return { l, stroke: () => ({ target: l.src, op: 'erase' }) };
   return { l, stroke: () => ({ target: ownMask(l), op: er.mode === 'erase' ? 'erase' : 'paint' }) };
-}, () => (er.mode === 'erase' ? 'Borrar' : 'Restaurar'), () => {
+}, () => ({ erase: 'Borrar', restore: 'Restaurar', soften: 'Suavizar borde' }[er.mode]), () => {
   const l = active(); if (!l) return [needLayer()];
-  return [chips([['erase', 'Borrar', 'eraser'], ['restore', 'Restaurar', 'undo-2']], er.mode, (v) => { er.mode = v; refresh(); }, 'Modo'),
-    note(l.kind === 'draw' && er.mode === 'restore' ? 'Los dibujos se recuperan con Deshacer.' : er.mode === 'erase' ? 'Borras solo en «' + l.name + '». Nada se pierde: puedes restaurarlo.' : 'Pinta donde quieras recuperar la imagen original.'), ...edge(er)];
+  return [chips([['erase', 'Borrar', 'eraser'], ['restore', 'Restaurar', 'undo-2'], ['soften', 'Suavizar borde', 'blend']], er.mode, (v) => { er.mode = v; refresh(); }, 'Modo'),
+    note(er.mode === 'soften' ? 'Pasa por el borde que quieras difuminar. El resto se queda como está.' : l.kind === 'draw' && er.mode === 'restore' ? 'Los dibujos se recuperan con Deshacer.' : er.mode === 'erase' ? 'Borras solo en «' + l.name + '». Nada se pierde: puedes restaurarlo.' : 'Pinta donde quieras recuperar la imagen original.'), er.mode === 'soften' ? slider('Suavidad', { min: 1, value: er.soft, input: (v) => { er.soft = v; } }) : null, ...edge(er)];
 });
 
 const pencil = strokeTool(br, (p, l) => {
@@ -286,7 +301,7 @@ const pencil = strokeTool(br, (p, l) => {
 
 let mark = null;
 const clone = strokeTool(cl, (p, l) => {
-  if (!usable(l)) return null; const q = local(l, p);
+  if (!ready(p)) return null; const q = local(l, p);
   if (!cl.from || cl.from.id !== l.id || cl.pick || p.alt) { cl.from = { id: l.id, x: q[0], y: q[1], off: null }; cl.pick = false; toast('Origen marcado. Ahora pinta donde quieras copiarlo.'); refresh(); return null; }
   vectorToImage(l); bakeAdjust(l); const f = cl.from; f.off ??= [q[0] - f.x, q[1] - f.y]; const from = copy(l.src);
   return { l, stroke: () => ({ target: l.src, op: 'clone', from, dx: f.off[0], dy: f.off[1] }) };
@@ -366,7 +381,7 @@ const deform = {
   pending: () => !!D?.dirty, discard() { D = null; V.over = null; },
   sync() { const l = active(); if (D && (S.active !== D.id || !l?.visible)) { const id = S.active; applyDeform(); if (layer(id)) S.active = id; } if (!D) startDeform(); },
   down(p) {
-    const l = active(); if (!usable(l)) return; if (!D) startDeform(); if (!D) return;
+    const l = ready(p); if (!l) return; if (!D) startDeform(); if (!D) return;
     if (D.f) { const q = local(l, p); dg = { liq: true, q, now: q }; D.undo = D.f.data.slice(); if (df.brush !== 'push') { liquify(q, q); clearInterval(hold); hold = setInterval(() => { if (dg) { liquify(dg.now, dg.now); redraw(); } }, 33); } return; }
     const P = D.quad || D.pts, v = P.map((q) => toView(...apply(matrix(l), ...q))), r = p.touch ? 34 : 18; let bi = -1, bd = r;
     v.forEach((q, i) => { const d = Math.hypot(q[0] - p.x, q[1] - p.y); if (d < bd) { bd = d; bi = i; } }); if (bi < 0) return 'pan';
@@ -435,7 +450,8 @@ const blend = {
       el('div', { class: 'sub' }, 'Desvanecer'), chips([['off', 'No'], ['linear', 'Lineal'], ['radial', 'Radial']], fu.fade, (v) => { fu.fade = v; refresh(); redraw(); }, 'Desvanecer'),
       fu.fade !== 'off' ? note(fu.fade === 'linear' ? 'Arrastra desde donde se ve hasta donde debe desaparecer.' : 'Arrastra desde el centro hacia fuera.') : null,
       F && F.id === l.id && F.out === l.mask && F.g ? btn('Quitar desvanecido', 'x', () => { F.g = null; fadeRender(l); commit('Quitar desvanecido'); }) : null,
-      slider('Difuminar borde', { value: F && F.id === l.id && F.out === l.mask ? F.soft : 0, def: 0, input: (v) => { vectorToImage(l); fadeFor(l).soft = v; fadeRender(l, true); redraw(); }, change: () => { fadeRender(l); commit('Difuminar borde'); } }),
+      slider('Difuminar todo el borde', { value: F && F.id === l.id && F.out === l.mask ? F.soft : 0, def: 0, input: (v) => { vectorToImage(l); fadeFor(l).soft = v; fadeRender(l, true); redraw(); }, change: () => { fadeRender(l); commit('Difuminar borde'); } }),
+      note('Para suavizar solo una parte, usa Borrador › Suavizar borde.'),
       index(l) > 0 ? toggle('Mostrar solo dentro de la capa de abajo', l.clip, (v) => { l.clip = v; commit('Recortar con la capa de abajo'); }) : null,
       toggle('Sombra', !!s, (v) => { l.shadow = v ? { x: 0, y: u * .012, blur: u * .025, color: '#000000', a: .5 } : null; commit('Sombra'); }),
       ...(s ? [sh('a', 'Intensidad', 1, 1, (v) => Math.round(v * 100) + ' %'), sh('blur', 'Desenfoque', 10, u / 100, (v) => v.toFixed(1).replace('.', ',')), sh('x', 'Horizontal', 10, u / 100, (v) => v.toFixed(1).replace('.', ',')), sh('y', 'Vertical', 10, u / 100, (v) => v.toFixed(1).replace('.', ',')), color('Color de la sombra', s.color, (c) => { s.color = c; commit('Sombra'); })] : []),
@@ -445,13 +461,35 @@ const blend = {
 
 // ── Ajustar ──────────────────────────────────────────────────────────────────
 const ADJ = [['expo', 'Exposición'], ['con', 'Contraste'], ['hig', 'Luces'], ['sha', 'Sombras'], ['sat', 'Saturación'], ['temp', 'Temperatura']];
+const TUNE = [...ADJ.map((x) => x[0]), 'blur'], FX = ['noise', 'grain', 'ncol', 'sharp', 'bloom', 'vig', 'chroma', 'pix'];
+const dropAdj = (l, keys) => { const a = { ...(l.adj || {}) }; for (const k of keys) delete a[k]; l.adj = Object.keys(a).length ? a : null; };
+const adjSet = (l, k, scale) => ({ input: (v) => { l.adj = { ...(k === 'noise' ? { grain: .0012 } : {}), ...(l.adj || {}), [k]: v * scale }; live.add(l.id); redraw(); }, change: () => { live.delete(l.id); commit('Efectos'); } });
+const effects = {
+  ...base, leave() { live.clear(); gl.freeTextures(); },
+  panel() {
+    const l = active(); if (!l) return [needLayer()]; const a = l.adj || {}, u = Math.max(S.w, S.h) / 100, sub = (t) => el('div', { class: 'sub' }, t), one = (v) => v.toFixed(1).replace('.', ',');
+    const fx = (t, k, scale, max = 100, o = {}) => slider(t, { max, value: (a[k] || 0) / scale, def: 0, ...adjSet(l, k, scale), ...o });
+    const ring = (k, t, first) => [toggle(t, !!l[k], (v) => { l[k] = v ? first : null; commit(t); }),
+      ...(l[k] ? [color('Color', l[k].color, (c) => { l[k].color = c; commit(t); }), slider('Tamaño', { min: .1, max: k === 'glow' ? 20 : 6, step: .1, value: l[k].size / u, fmt: one, input: (v) => { l[k].size = v * u; redraw(); }, change: () => commit(t) }),
+        k === 'glow' ? slider('Intensidad', { min: 5, value: l.glow.a * 100, fmt: (v) => Math.round(v) + ' %', input: (v) => { l.glow.a = v / 100; redraw(); }, change: () => commit(t) }) : null] : [])];
+    return [
+      sub('Alrededor'), ...ring('glow', 'Brillo alrededor', { color: '#ffffff', size: u * 5, a: .6 }), ...ring('line', 'Contorno', { color: '#ffffff', size: u * .6 }),
+      l.locked && !l.mask ? note('El brillo y el contorno se ven en capas recortadas o más pequeñas que el lienzo.') : l.clip ? note('Una capa que se muestra dentro de otra no enseña su brillo ni su contorno.') : null,
+      sub('Textura'), fx('Ruido', 'noise', .01, 100, { change: () => { live.delete(l.id); commit('Ruido'); } }),
+      ...(a.noise ? [slider('Tamaño del grano', { min: .4, max: 8, step: .1, value: (a.grain || .0012) * 1000, fmt: one, ...adjSet(l, 'grain', .001) }), toggle('Ruido de color', !!a.ncol, (v) => { l.adj = { ...l.adj, ncol: v ? 1 : 0 }; commit('Ruido'); })] : []),
+      fx('Nitidez', 'sharp', .01), fx('Pixelar', 'pix', .0004),
+      sub('Luz'), fx('Resplandor', 'bloom', .01), fx('Viñeta', 'vig', .01), fx('Desfase de color', 'chroma', .0002),
+      group(btn('Quitar efectos', 'rotate-ccw', () => { dropAdj(l, FX); l.glow = l.line = null; commit('Quitar efectos'); }, { disabled: !l.glow && !l.line && !['noise', 'sharp', 'bloom', 'vig', 'chroma', 'pix'].some((k) => a[k]) })),
+    ];
+  },
+};
 const tune = {
   ...base, leave() { live.clear(); gl.freeTextures(); },
   panel() {
     const l = active(); if (!l) return [needLayer()]; const a = l.adj || {};
     const set = (k, scale) => ({ input: (v) => { l.adj = { ...(l.adj || {}), [k]: v * scale }; live.add(l.id); redraw(); }, change: () => { live.delete(l.id); commit('Ajustes'); } });
     return [note('Iguala la luz y el color de una capa con el resto. Solo cambia «' + l.name + '».'), ...ADJ.map(([k, t]) => slider(t, { min: -100, value: (a[k] || 0) * 100, def: 0, ...set(k, .01) })),
-      slider('Desenfoque', { max: 100, value: (a.blur || 0) / .0004, def: 0, ...set('blur', .0004) }), group(btn('Quitar ajustes', 'rotate-ccw', () => { l.adj = null; commit('Quitar ajustes'); }, { disabled: !l.adj || !Object.values(l.adj).some((v) => v) }))];
+      slider('Desenfoque', { max: 100, value: (a.blur || 0) / .0004, def: 0, ...set('blur', .0004) }), group(btn('Quitar ajustes', 'rotate-ccw', () => { dropAdj(l, TUNE); commit('Quitar ajustes'); }, { disabled: !TUNE.some((k) => a[k]) }))];
   },
 };
 
@@ -568,6 +606,7 @@ export const TOOLS = {
   remove: { label: 'Quitar', icon: 'sparkles', key: 'q', ...removeTool },
   clone: { label: 'Clonar', icon: 'stamp', key: 'k', ...clone },
   tune: { label: 'Ajustar', icon: 'sliders-horizontal', key: 'a', ...tune },
+  fx: { label: 'Efectos', icon: 'wand-sparkles', key: 'x', ...effects },
   text: { label: 'Texto', icon: 'type', key: 't', ...text },
   brush: { label: 'Pincel', icon: 'brush', key: 'b', ...pencil },
   shapes: { label: 'Formas', icon: 'shapes', key: 'g', ...shapes },
